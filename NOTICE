@@ -1,0 +1,13 @@
+magenta-live-linux
+Licensed under the Apache License, Version 2.0.
+
+This project builds on Google's Magenta RealTime (`magenta-rt`), licensed under
+the Apache License, Version 2.0:
+  https://github.com/magenta/magenta-realtime
+
+`magenta_live/data/presets.json` contains preset style tokens from Google LLC's
+`magenta-realtime` `hello_a2a` example (Apache License, Version 2.0).
+
+Model weights (`mrt3_base`, SpectroStream, MusicCoCa) are NOT distributed in
+this repository and must be downloaded separately via the official `mrt` CLI
+under Google's model license terms.

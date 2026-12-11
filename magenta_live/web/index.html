@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Magenta RT 3 — Live Jam (Linux / CUDA)</title>
+<style>
+  :root {
+    --bg: #141416;
+    --panel: #1d1d21;
+    --panel-2: #24242a;
+    --border: #32323a;
+    --text: #eceae6;
+    --muted: #98979d;
+    --accent: #fb7638;
+    --accent-soft: rgba(251, 118, 56, 0.18);
+    --green: #16c172;
+    --yellow: #ffc23c;
+    --red: #ef4444;
+    --blue: #4ea8ff;
+    --mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg); color: var(--text);
+    font-family: var(--sans); font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1720px; margin: 0 auto; padding: 14px 16px 24px; }
+
+  /* Header / Transport */
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; padding: 14px 16px; margin-bottom: 14px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand h1 { margin: 0; font-size: 16px; letter-spacing: 0.5px; font-weight: 700; }
+  .brand .sub { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 10px; border-radius: 999px; font-family: var(--mono); font-size: 11px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.ready { background: var(--blue); }
+  .dot.playing { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.waiting { background: var(--yellow); box-shadow: 0 0 8px var(--yellow); }
+  .dot.counting_in { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+  .dot.dropped_out { background: var(--muted); }
+  .dot.loading { background: var(--yellow); animation: pulse 1s infinite; }
+  .dot.error { background: var(--red); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+  .transport { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  button {
+    font-family: var(--sans); font-size: 12px; font-weight: 600;
+    padding: 8px 14px; border-radius: 9px; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text); cursor: pointer;
+    transition: background 0.12s, border-color 0.12s, transform 0.06s;
+  }
+  button:hover:not(:disabled) { border-color: #555562; background: #2c2c34; }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--green); border-color: var(--green); color: #0b1911; }
+  button.primary:hover:not(:disabled) { background: #1cd881; }
+  button.danger { background: var(--red); border-color: var(--red); color: #fff; }
+  button.danger:hover:not(:disabled) { background: #f85a5a; }
+  button.active { background: var(--accent); border-color: var(--accent); color: #190d06; }
+  button.rec-on { background: var(--red); border-color: var(--red); color: #fff; animation: pulse 1.2s infinite; }
+
+  /* Banner */
+  .banner {
+    display: none; padding: 10px 14px; margin-bottom: 14px; border-radius: 10px;
+    font-size: 12px; font-family: var(--mono);
+    background: rgba(255, 194, 60, 0.12); border: 1px solid rgba(255, 194, 60, 0.4); color: var(--yellow);
+  }
+  .banner.show { display: block; }
+  .banner.error {
+    background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.5); color: #ff9a9a;
+  }
+
+  /* Studio 3-column broadcast grid (Camera + Audio/Timing + Band/Guidance) */
+  .grid { display: grid; grid-template-columns: 1.05fr 1fr 1.05fr; gap: 14px; align-items: start; }
+  @media (max-width: 1280px) { .grid { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+
+  /* Embedded Studio Camera */
+  .cam-stage {
+    position: relative; width: 100%; aspect-ratio: 4 / 3;
+    background: #0b0c10; border: 1px solid var(--border); border-radius: 12px;
+    overflow: hidden; display: flex; align-items: center; justify-content: center;
+  }
+  .cam-stage video {
+    width: 100%; height: 100%; object-fit: cover; display: block;
+  }
+  .cam-stage video.mirrored { transform: scaleX(-1); }
+  .cam-placeholder {
+    text-align: center; color: var(--muted); font-size: 12px; padding: 16px; line-height: 1.5;
+  }
+  .cam-badge {
+    position: absolute; top: 10px; left: 10px;
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px; font-family: var(--mono); font-size: 11px; font-weight: 700;
+    background: rgba(11, 14, 22, 0.78); border: 1px solid rgba(255,255,255,0.14); color: #fff;
+    backdrop-filter: blur(6px);
+  }
+  .cam-badge .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+  .cam-badge.rec .live-dot { background: var(--red); animation: pulse 1s infinite; }
+
+  /* Built-in Demo Cue Card / Teleprompter */
+  .cue-card {
+    display: none; flex-direction: column; gap: 8px;
+    background: #10131b; border: 2px solid var(--green); border-radius: 14px; padding: 14px 16px;
+  }
+  .cue-card.show { display: flex; }
+  .cue-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .cue-phase { font-size: 11.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--green); }
+  .cue-timer { font-family: var(--mono); font-size: 22px; font-weight: 800; color: #fff; }
+  .cue-title { font-size: 17px; font-weight: 800; color: #fff; line-height: 1.25; }
+  .cue-desc { font-size: 13px; color: #cbd5e1; line-height: 1.4; }
+  .cue-bar-track { height: 6px; background: #1e2433; border-radius: 999px; overflow: hidden; }
+  .cue-bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #16c172, #4ea8ff, #fb7638); transition: width 0.2s linear; }
+  .cue-next { font-size: 12.5px; font-weight: 600; color: var(--yellow); }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 14px 16px; display: flex; flex-direction: column; gap: 12px;
+  }
+  .card-title {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.9px; text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  /* Form controls */
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 170px; }
+  .field label { font-size: 11px; color: var(--muted); }
+  select, input[type="text"] {
+    width: 100%; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    font-size: 12.5px; font-family: var(--sans);
+  }
+  select:focus, input[type="text"]:focus { outline: none; border-color: var(--accent); }
+
+  /* Sliders */
+  .slider-row { display: grid; grid-template-columns: 138px 1fr 56px; align-items: center; gap: 10px; }
+  .slider-row .lbl { font-size: 12px; color: var(--text); }
+  .slider-row .hint { font-size: 10px; color: var(--muted); display: block; }
+  .slider-row .val { font-family: var(--mono); font-size: 11.5px; text-align: right; color: var(--text); }
+  input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+
+  /* Meters */
+  .meter-block { display: flex; flex-direction: column; gap: 5px; }
+  .meter-head {
+    display: flex; justify-content: space-between; font-size: 11px; font-family: var(--mono); color: var(--muted);
+  }
+  .meter-track {
+    position: relative; height: 14px; border-radius: 7px;
+    background: #0e0e11; border: 1px solid var(--border); overflow: hidden;
+  }
+  .meter-zone {
+    position: absolute; top: 0; bottom: 0;
+    background: rgba(22, 193, 114, 0.22); border-left: 1px dashed rgba(22, 193, 114, 0.6);
+    border-right: 1px dashed rgba(22, 193, 114, 0.6);
+  }
+  .meter-fill {
+    position: absolute; top: 0; bottom: 0; left: 0; width: 0%;
+    background: linear-gradient(90deg, #16c172 0%, #16c172 68%, #ffc23c 86%, #ef4444 100%);
+    transition: width 0.07s linear;
+  }
+  .meter-thresh {
+    position: absolute; top: 0; bottom: 0; width: 2px; background: var(--yellow);
+    box-shadow: 0 0 6px var(--yellow); pointer-events: none;
+  }
+
+  /* LCD Telemetry */
+  .lcd {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    padding: 10px; border-radius: 10px; background: #0e0e11; border: 1px solid var(--border);
+    font-family: var(--mono);
+  }
+  .lcd .stat { display: flex; flex-direction: column; gap: 2px; }
+  .lcd .k { font-size: 9.5px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.6px; }
+  .lcd .v { font-size: 13px; font-weight: 700; color: var(--text); }
+  .lcd .v.ok { color: var(--green); }
+  .lcd .v.warn { color: var(--yellow); }
+  .lcd .v.bad { color: var(--red); }
+
+  /* Role buttons */
+  .roles { display: flex; gap: 8px; }
+  .role-btn { flex: 1; padding: 10px 8px; font-size: 13px; text-align: center; }
+  .role-btn.on { background: var(--accent); border-color: var(--accent); color: #190d06; }
+
+  /* Listen-first status box */
+  .listen-box {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border);
+  }
+  .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; }
+  .switch input { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+  .countdown-bar {
+    height: 6px; border-radius: 4px; background: #0e0e11; overflow: hidden;
+  }
+  .countdown-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.08s linear; }
+
+  /* Presets */
+  .presets-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 6px;
+    max-height: 220px; overflow-y: auto; padding-right: 4px;
+  }
+  .preset-chip {
+    text-align: left; padding: 7px 9px; font-size: 11.5px; font-weight: 500;
+    border-radius: 8px; background: var(--bg); border: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .preset-chip .prole { font-size: 9.5px; font-family: var(--mono); color: var(--muted); }
+  .preset-chip.selected {
+    border-color: var(--accent); background: var(--accent-soft); color: var(--text);
+  }
+
+  /* Recordings */
+  .rec-list { display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow-y: auto; }
+  .rec-item {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border);
+    font-family: var(--mono); font-size: 11px;
+  }
+  .rec-item audio { height: 28px; max-width: 260px; }
+  .kbd {
+    font-family: var(--mono); font-size: 10px; padding: 1px 5px;
+    border-radius: 4px; border: 1px solid var(--border); background: var(--bg); color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div>
+        <h1>MAGENTA RT 3 &middot; LIVE</h1>
+        <div class="sub">mrt3_base &middot; JAX CUDA &middot; PipeWire 48 kHz</div>
+      </div>
+      <div class="pill" id="statusPill">
+        <span class="dot loading" id="statusDot"></span>
+        <span id="statusText">Connecting...</span>
+      </div>
+    </div>
+    <div class="transport">
+      <button id="camToggleBtn">Camera On</button>
+      <button id="camFlipBtn" title="Mirror camera horizontally">Flip</button>
+      <button id="startBtn" class="primary" disabled>Start Jamming</button>
+      <button id="dropBtn" disabled title="Shortcut: Spacebar">Drop Out <span class="kbd">Space</span></button>
+      <button id="resetBtn" disabled title="Clear model memory for a new song">New Song</button>
+      <button id="recBtn" disabled>Record WAV</button>
+    </div>
+  </header>
+
+  <div class="banner" id="banner"></div>
+
+  <div class="grid">
+    <!-- COLUMN 1: Embedded Studio Camera, Live Demo Cue Card, Saved Recordings -->
+    <div style="display:flex; flex-direction:column; gap:14px;">
+      <section class="card">
+        <div class="card-title">
+          <span>Studio Camera</span>
+          <select id="camSelect" style="width:auto; max-width:220px; padding:4px 8px; font-size:11px;"></select>
+        </div>
+        <div class="cam-stage">
+          <video id="camVideo" autoplay playsinline muted class="mirrored" style="display:none;"></video>
+          <div class="cam-placeholder" id="camPlaceholder">
+            Click <strong>Camera On</strong> to embed your webcam right inside this dashboard.
+          </div>
+          <div class="cam-badge" id="camBadge" style="display:none;">
+            <span class="live-dot"></span>
+            <span id="camBadgeText">LIVE</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="cue-card" id="demoCueCard">
+        <div class="cue-top">
+          <span class="cue-phase" id="hud-phase">READY · STANDING BY</span>
+          <span class="cue-timer" id="hud-timer">00:00 <span style="font-size:12px;color:#98979d;font-weight:500;">/ 01:30</span></span>
+        </div>
+        <div class="cue-title" id="hud-title">Act 1 · Clean Unplugged Pocket</div>
+        <div class="cue-desc" id="hud-desc">Talk your intro, then strum — timer starts when the band drops in.</div>
+        <div class="cue-bar-track"><div class="cue-bar-fill" id="hud-bar"></div></div>
+        <div class="cue-next" id="hud-next">Up next: Bring OTHER in → 70s Funk → Jig Fiddle → Synthwave → Orchestra → Clean Landing</div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>Saved Recordings (outputs/recordings/)</span>
+          <span id="recTimer" style="font-family:var(--mono); color:var(--red);"></span>
+        </div>
+        <div class="rec-list" id="recList">
+          <div style="color:var(--muted); font-size:11.5px;">No recordings yet. Start jamming and click Record WAV.</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- COLUMN 2: Audio I/O, Meters, Listen First -->
+    <div style="display:flex; flex-direction:column; gap:14px;">
+      <section class="card">
+        <div class="card-title">
+          <span>Audio I/O &amp; Levels (Use Headphones!)</span>
+          <button id="refreshDevsBtn" style="padding:4px 9px; font-size:11px;">Refresh Devices</button>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label for="inDev">Input (Mic / Guitar Interface)</label>
+            <select id="inDev"></select>
+          </div>
+          <div class="field">
+            <label for="outDev">Output (Headphones)</label>
+            <select id="outDev"></select>
+          </div>
+        </div>
+
+        <div class="meter-block">
+          <div class="meter-head">
+            <span>INPUT LEVEL (target peak -18 to -6 dB)</span>
+            <span id="inDbText">-- dBFS</span>
+          </div>
+          <div class="meter-track">
+            <!-- -60..0 dB scale: -18..-6 dB is 70%..90% -->
+            <div class="meter-zone" style="left:70%; width:20%;" title="Ideal peak zone (-18 to -6 dB)"></div>
+            <div class="meter-fill" id="inMeter"></div>
+            <div class="meter-thresh" id="inThreshMarker" style="left:43%;" title="Listen-First trigger threshold"></div>
+          </div>
+        </div>
+
+        <div class="meter-block">
+          <div class="meter-head">
+            <span>AI ACCOMPANIMENT OUTPUT</span>
+            <span id="outDbText">-- dBFS</span>
+          </div>
+          <div class="meter-track">
+            <div class="meter-fill" id="outMeter"></div>
+          </div>
+        </div>
+
+        <div class="slider-row">
+          <span class="lbl">Input Gain<span class="hint">Line 0 dB, Mic +10 to +18 dB</span></span>
+          <input type="range" id="input_gain_db" min="-24" max="36" step="0.5" value="0" />
+          <span class="val" id="val_input_gain_db">+0.0 dB</span>
+        </div>
+        <div class="slider-row">
+          <span class="lbl">Output Volume<span class="hint">AI band level</span></span>
+          <input type="range" id="output_volume" min="0" max="1.5" step="0.05" value="1.0" />
+          <span class="val" id="val_output_volume">100%</span>
+        </div>
+        <div class="slider-row">
+          <span class="lbl">Dry Monitor<span class="hint">Hear your input in phones</span></span>
+          <input type="range" id="input_monitor" min="0" max="1" step="0.05" value="0" />
+          <span class="val" id="val_input_monitor">0%</span>
+        </div>
+        <div class="slider-row">
+          <span class="lbl">Pocket Offset<span class="hint">Live delay (lower = earlier)</span></span>
+          <input type="range" id="io_offset_frames" min="0" max="6" step="0.05" value="1.5" />
+          <span class="val" id="val_io_offset_frames">1.50 f</span>
+        </div>
+
+        <div class="lcd">
+          <div class="stat"><span class="k">Rate</span><span class="v" id="mRate">-- st/s</span></div>
+          <div class="stat"><span class="k">Compute</span><span class="v" id="mComp">-- ms</span></div>
+          <div class="stat"><span class="k">Latency</span><span class="v" id="mLat">-- ms</span></div>
+          <div class="stat"><span class="k">Glitches</span><span class="v" id="mGlitch">0 / 0 / 0</span></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>Listen First (Wait For Your Playing)</span>
+          <span id="listenLabel" style="font-family:var(--mono); color:var(--yellow);">IDLE</span>
+        </div>
+        <div class="listen-box">
+          <label class="switch">
+            <input type="checkbox" id="listen_first" checked />
+            Stay silent until I play, then count in
+          </label>
+          <span style="font-size:11px; color:var(--muted);">Listens silently to lock key &amp; tempo</span>
+        </div>
+        <div class="countdown-bar"><div class="countdown-fill" id="countdownFill"></div></div>
+        <div class="slider-row">
+          <span class="lbl">Trigger Level<span class="hint">Yellow line on input meter</span></span>
+          <input type="range" id="listen_threshold_dbfs" min="-50" max="-12" step="1" value="-34" />
+          <span class="val" id="val_listen_threshold_dbfs">-34 dB</span>
+        </div>
+        <div class="slider-row">
+          <span class="lbl">Listen-In Time<span class="hint">Seconds before band enters</span></span>
+          <input type="range" id="listen_in_sec" min="0" max="8" step="0.5" value="3.0" />
+          <span class="val" id="val_listen_in_sec">3.0 s</span>
+        </div>
+      </section>
+    </div>
+
+    <!-- RIGHT COLUMN: Role, Style Prompt, Presets, Guidance -->
+    <div style="display:flex; flex-direction:column; gap:14px;">
+      <section class="card">
+        <div class="card-title">
+          <span>Band Role &amp; Style</span>
+          <span id="activeRoleText" style="font-family:var(--mono); color:var(--accent);">bass+drums+other</span>
+        </div>
+
+        <div class="roles">
+          <button class="role-btn" data-role="drums">Drums</button>
+          <button class="role-btn" data-role="bass">Bass</button>
+          <button class="role-btn" data-role="other">Other</button>
+        </div>
+
+        <form id="promptForm" class="row" style="flex-wrap:nowrap;">
+          <input type="text" id="promptInput" placeholder="Describe style, e.g. acoustic folk upright bass..." />
+          <button type="submit" id="applyPromptBtn">Apply</button>
+        </form>
+
+        <div class="slider-row">
+          <span class="lbl">Mirror Input<span class="hint" id="mirrorHint">Blend live playing into style (8s warm-up)</span></span>
+          <input type="range" id="live_input_style" min="0" max="1" step="0.01" value="0.1" />
+          <span class="val" id="val_live_input_style">10%</span>
+        </div>
+        <div class="slider-row">
+          <span class="lbl">Style Resolution<span class="hint">RVQ detail (Mac default: 4; lower = freer)</span></span>
+          <input type="range" id="style_resolution" min="0" max="12" step="1" value="4" />
+          <span class="val" id="val_style_resolution">4</span>
+        </div>
+
+        <div class="row" style="justify-content:space-between;">
+          <input type="text" id="presetSearch" placeholder="Filter 44 built-in presets..." style="max-width:220px; padding:5px 9px; font-size:11.5px;" />
+          <label class="switch" style="font-size:11px; font-weight:500; color:var(--muted);">
+            <input type="checkbox" id="presetAutoRole" checked />
+            Auto-set role on preset click
+          </label>
+        </div>
+        <div class="presets-grid" id="presetsGrid"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>Guidance, Coherence &amp; Sampling</span>
+          <div class="row" style="gap:6px;">
+            <button id="folkSetupBtn" style="padding:4px 9px; font-size:11px; border-color:var(--accent); color:var(--accent);" title="Upright bass + high input tracking + Mirror 35% + 4s Listen-In">Acoustic Folk</button>
+            <button id="resetDefaultsBtn" style="padding:4px 9px; font-size:11px;">Mac Defaults</button>
+          </div>
+        </div>
+
+        <div class="slider-row">
+          <span class="lbl">Coherence<span class="hint">Stick to own groove (1.0) vs re-lock fast (0.85)</span></span>
+          <input type="range" id="dad_alpha" min="0.80" max="1.00" step="0.005" value="1.00" />
+          <span class="val" id="val_dad_alpha">1.000</span>
+        </div>
+        <div class="slider-row">
+          <span class="lbl">Input Strength<span class="hint">Follow your guitar / voice (Mac: 0.6)</span></span>
+          <input type="range" id="cfg_audio" min="0" max="2" step="0.1" value="0.6" />
+          <span class="val" id="val_cfg_audio">0.6</span>
+        </div>
+        <div class="slider-row">
+          <span class="lbl">Style Strength<span class="hint">Follow prompt / preset (Mac: 1.4)</span></span>
+          <input type="range" id="cfg_musiccoca" min="-1" max="4" step="0.1" value="1.4" />
+          <span class="val" id="val_cfg_musiccoca">1.4</span>
+        </div>
+        <div class="slider-row">
+          <span class="lbl">Role Strength<span class="hint">Stay inside chosen role (Mac: 3.6)</span></span>
+          <input type="range" id="cfg_role" min="-1" max="4" step="0.1" value="3.6" />
+          <span class="val" id="val_cfg_role">3.6</span>
+        </div>
+        <div class="slider-row">
+          <span class="lbl">Temperature<span class="hint">Predictable &harr; adventurous (Mac: 1.0)</span></span>
+          <input type="range" id="temperature" min="0.5" max="1.5" step="0.05" value="1.0" />
+          <span class="val" id="val_temperature">1.00</span>
+        </div>
+        <div class="slider-row">
+          <span class="lbl">Top-K<span class="hint">Sampling token pool (Mac: 30)</span></span>
+          <input type="range" id="top_k" min="1" max="100" step="1" value="30" />
+          <span class="val" id="val_top_k">30</span>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let ws = null;
+  let state = null;
+  let allPresets = [];
+  let roleSet = new Set(["bass", "drums"]);
+
+  function dbToPct(db) {
+    if (!Number.isFinite(db)) return 0;
+    return Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+  }
+
+  function showBanner(text, isError = false) {
+    const b = $("banner");
+    if (!text) { b.className = "banner"; b.textContent = ""; return; }
+    b.className = "banner show" + (isError ? " error" : "");
+    b.textContent = text;
+  }
+
+  function send(obj) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(obj));
+    }
+  }
+
+  function sendParam(patch) {
+    send({ type: "set_params", params: patch });
+  }
+
+  function roleStringFromSet(s) {
+    const order = ["bass", "drums", "other"];
+    const picked = order.filter((r) => s.has(r));
+    return picked.length ? picked.join("+") : null;
+  }
+
+  function syncRoleButtons(roleStr) {
+    roleSet = new Set(roleStr ? roleStr.split("+") : []);
+    document.querySelectorAll(".role-btn").forEach((btn) => {
+      btn.classList.toggle("on", roleSet.has(btn.dataset.role));
+    });
+    $("activeRoleText").textContent = roleStr || "free (masked)";
+  }
+
+  function populateSelect(sel, list, currentId) {
+    const prev = currentId || sel.value;
+    sel.innerHTML = "";
+    list.forEach((d) => {
+      const opt = document.createElement("option");
+      opt.value = d.id;
+      opt.textContent = d.name + (d.hostapi ? ` [${d.hostapi}]` : "");
+      sel.appendChild(opt);
+    });
+    if (prev && list.some((d) => d.id === prev)) sel.value = prev;
+  }
+
+  function renderPresets() {
+    const q = $("presetSearch").value.trim().toLowerCase();
+    const grid = $("presetsGrid");
+    const activeId = state?.params?.preset_id || null;
+    grid.innerHTML = "";
+    allPresets
+      .filter((p) => !q || p.title.toLowerCase().includes(q) || p.roles.join("+").includes(q))
+      .forEach((p) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "preset-chip" + (p.id === activeId ? " selected" : "");
+        const titleSpan = document.createElement("span");
+        titleSpan.textContent = String(p.title ?? "");
+        const roleSpan = document.createElement("span");
+        roleSpan.className = "prole";
+        roleSpan.textContent = p.roles && p.roles.length ? p.roles.join("+") : "full";
+        btn.appendChild(titleSpan);
+        btn.appendChild(roleSpan);
+        btn.onclick = () => {
+          send({
+            type: "select_preset",
+            preset_id: p.id,
+            apply_role: $("presetAutoRole").checked,
+          });
+        };
+        grid.appendChild(btn);
+      });
+  }
+
+  function renderRecordings(recs) {
+    const el = $("recList");
+    if (!recs || !recs.length) {
+      el.innerHTML = `<div style="color:var(--muted); font-size:11.5px;">No recordings yet. Start jamming and click Record WAV.</div>`;
+      return;
+    }
+    el.textContent = "";
+    recs.forEach((r) => {
+      const row = document.createElement("div");
+      row.className = "rec-item";
+
+      const left = document.createElement("div");
+      const link = document.createElement("a");
+      const safeUrl = String(r.url || "");
+      link.href = safeUrl;
+      link.download = String(r.name || "recording.wav");
+      link.style.color = "var(--text)";
+      link.style.textDecoration = "none";
+      link.style.fontWeight = "600";
+      link.textContent = String(r.name || "");
+
+      const sizeSpan = document.createElement("span");
+      sizeSpan.style.color = "var(--muted)";
+      sizeSpan.style.marginLeft = "6px";
+      sizeSpan.textContent = `${r.size_kb} KB`;
+
+      left.appendChild(link);
+      left.appendChild(sizeSpan);
+
+      const audio = document.createElement("audio");
+      audio.controls = true;
+      audio.preload = "none";
+      audio.src = safeUrl;
+
+      row.appendChild(left);
+      row.appendChild(audio);
+      el.appendChild(row);
+    });
+  }
+
+  function updateStatusBadge(st, metrics) {
+    const dot = $("statusDot");
+    const txt = $("statusText");
+    const ll = $("listenLabel");
+
+    if (st.model_status === "loading") {
+      dot.className = "dot loading";
+      txt.textContent = "Loading & compiling MRT3 (~20s)...";
+      ll.textContent = "LOADING";
+      showBanner("Loading mrt3_base (9.5 GB) and AOT-compiling JAX kernels on GPU (~20-30 seconds)...");
+      return;
+    }
+    if (st.model_status === "error") {
+      dot.className = "dot error";
+      txt.textContent = "Load Error";
+      showBanner("Model error: " + (st.model_error || "unknown"), true);
+      return;
+    }
+    showBanner("");
+
+    if (!st.running) {
+      dot.className = "dot ready";
+      txt.textContent = st.model_status === "mock" ? "UI Preview (Mock)" : `Ready (${st.load_time_sec || ""}s)`;
+      ll.textContent = "IDLE";
+      $("countdownFill").style.width = "0%";
+      return;
+    }
+
+    const ls = metrics?.listen_state || (st.params.drop_out ? "dropped_out" : "playing");
+    dot.className = "dot " + ls;
+    if (ls === "waiting") {
+      txt.textContent = "Waiting for you to play...";
+      ll.textContent = "WAITING FOR INPUT";
+      $("countdownFill").style.width = "0%";
+    } else if (ls === "counting_in") {
+      const rem = (metrics?.countdown_sec || 0).toFixed(1);
+      const total = Math.max(0.1, st.params.listen_in_sec || 3.0);
+      const pct = Math.max(0, Math.min(100, ((total - (metrics?.countdown_sec || 0)) / total) * 100));
+      txt.textContent = `Listening... drop-in in ${rem}s`;
+      ll.textContent = `LISTENING (${rem}s)`;
+      $("countdownFill").style.width = pct + "%";
+    } else if (ls === "dropped_out") {
+      txt.textContent = "Dropped Out (listening silently)";
+      ll.textContent = "DROPPED OUT";
+      $("countdownFill").style.width = "0%";
+    } else {
+      txt.textContent = "Live Jamming";
+      ll.textContent = "PLAYING";
+      $("countdownFill").style.width = "100%";
+    }
+  }
+
+  function applyState(st) {
+    state = st;
+    allPresets = st.presets || [];
+    populateSelect($("inDev"), st.devices?.inputs || [], st.input_device);
+    populateSelect($("outDev"), st.devices?.outputs || [], st.output_device);
+
+    const p = st.params || {};
+    syncRoleButtons(p.role);
+    if (document.activeElement !== $("promptInput")) {
+      $("promptInput").value = p.prompt || "";
+    }
+    $("listen_first").checked = !!p.listen_first;
+
+    const sliderFormats = {
+      input_gain_db: (v) => (v >= 0 ? `+${Number(v).toFixed(1)} dB` : `${Number(v).toFixed(1)} dB`),
+      output_volume: (v) => `${Math.round(v * 100)}%`,
+      input_monitor: (v) => `${Math.round(v * 100)}%`,
+      io_offset_frames: (v) => `${Number(v).toFixed(2)} f`,
+      listen_threshold_dbfs: (v) => `${v} dB`,
+      listen_in_sec: (v) => `${Number(v).toFixed(1)} s`,
+      live_input_style: (v) => `${Math.round(v * 100)}%`,
+      style_resolution: (v) => `${v}`,
+      dad_alpha: (v) => Number(v).toFixed(3),
+      cfg_audio: (v) => Number(v).toFixed(1),
+      cfg_musiccoca: (v) => Number(v).toFixed(1),
+      cfg_role: (v) => Number(v).toFixed(1),
+      temperature: (v) => Number(v).toFixed(2),
+      top_k: (v) => `${v}`,
+    };
+    for (const [key, fmt] of Object.entries(sliderFormats)) {
+      if (p[key] !== undefined && $(key)) {
+        $(key).value = p[key];
+        $("val_" + key).textContent = fmt(p[key]);
+      }
+    }
+    $("inThreshMarker").style.left = dbToPct(p.listen_threshold_dbfs ?? -34) + "%";
+
+    const ready = st.model_status === "ready";
+    const startBtn = $("startBtn");
+    startBtn.disabled = !ready;
+    startBtn.textContent = st.running ? "Stop" : "Start Jamming";
+    startBtn.className = st.running ? "danger" : "primary";
+
+    const dropBtn = $("dropBtn");
+    dropBtn.disabled = !st.running;
+    dropBtn.className = p.drop_out ? "active" : "";
+    dropBtn.innerHTML = (p.drop_out ? "Drop Back In " : "Drop Out ") + `<span class="kbd">Space</span>`;
+
+    $("resetBtn").disabled = !st.running;
+
+    const recBtn = $("recBtn");
+    recBtn.disabled = !st.running;
+    recBtn.textContent = st.recording ? "Stop Rec" : "Record WAV";
+    recBtn.className = st.recording ? "rec-on" : "";
+    if (!st.recording) $("recTimer").textContent = "";
+
+    renderPresets();
+    renderRecordings(st.recordings);
+    updateStatusBadge(st, st.metrics);
+  }
+
+  function applyMetrics(m) {
+    if (!m) return;
+    $("inMeter").style.width = dbToPct(m.input_peak_dbfs) + "%";
+    $("inDbText").textContent = `RMS ${m.input_dbfs.toFixed(1)} dB | pk ${m.input_peak_dbfs.toFixed(1)} dB`;
+    $("outMeter").style.width = dbToPct(m.output_peak_dbfs) + "%";
+    $("outDbText").textContent = `RMS ${m.output_dbfs.toFixed(1)} dB | pk ${m.output_peak_dbfs.toFixed(1)} dB`;
+
+    const rEl = $("mRate");
+    rEl.textContent = `${m.steps_per_sec.toFixed(1)} st/s`;
+    rEl.className = "v " + (m.steps_per_sec >= 24.0 ? "ok" : "warn");
+
+    const cEl = $("mComp");
+    cEl.textContent = `${m.step_ms_mean.toFixed(1)}ms (p95 ${m.step_ms_p95.toFixed(0)})`;
+    cEl.className = "v " + (m.step_ms_mean < 33 ? "ok" : m.step_ms_mean < 40 ? "warn" : "bad");
+
+    $("mLat").textContent = `~${Math.round(m.est_latency_ms)} ms`;
+
+    const gEl = $("mGlitch");
+    gEl.textContent = `${m.output_underruns}u / ${m.input_overruns}o / ${m.portaudio_xruns}x`;
+    const totalG = m.output_underruns + m.input_overruns + m.portaudio_xruns;
+    gEl.className = "v " + (totalG === 0 ? "ok" : "warn");
+
+    if (m.mirror_ready) {
+      $("mirrorHint").textContent = "Mirror active (tracking your live style at 1 Hz)";
+      $("mirrorHint").style.color = "var(--green)";
+    } else if (m.mirror_progress_sec > 0) {
+      $("mirrorHint").textContent = `Listening for live style (${m.mirror_progress_sec.toFixed(0)}s / 8s)...`;
+      $("mirrorHint").style.color = "var(--yellow)";
+    } else {
+      $("mirrorHint").textContent = "Blend live playing into style (8s warm-up)";
+      $("mirrorHint").style.color = "var(--muted)";
+    }
+
+    if (m.recording) {
+      const s = Math.floor(m.recorded_sec);
+      const mm = String(Math.floor(s / 60)).padStart(2, "0");
+      const ss = String(s % 60).padStart(2, "0");
+      $("recTimer").textContent = `REC ${mm}:${ss}`;
+    }
+    if (state) updateStatusBadge(state, m);
+  }
+
+  // Event wiring
+  $("startBtn").onclick = () => {
+    if (state?.running) {
+      send({ type: "stop" });
+    } else {
+      send({ type: "start", input_device: $("inDev").value, output_device: $("outDev").value });
+    }
+  };
+  $("dropBtn").onclick = () => {
+    if (!state?.running) return;
+    sendParam({ drop_out: !state.params.drop_out });
+  };
+  $("resetBtn").onclick = () => send({ type: "reset" });
+  $("recBtn").onclick = () => {
+    if (state?.recording) send({ type: "stop_recording" });
+    else send({ type: "start_recording" });
+  };
+  $("refreshDevsBtn").onclick = () => send({ type: "refresh_devices" });
+  $("inDev").onchange = () => send({ type: "set_devices", input_device: $("inDev").value, output_device: $("outDev").value });
+  $("outDev").onchange = () => send({ type: "set_devices", input_device: $("inDev").value, output_device: $("outDev").value });
+
+  document.querySelectorAll(".role-btn").forEach((btn) => {
+    btn.onclick = () => {
+      const r = btn.dataset.role;
+      if (roleSet.has(r)) roleSet.delete(r);
+      else roleSet.add(r);
+      const roleStr = roleStringFromSet(roleSet);
+      syncRoleButtons(roleStr);
+      sendParam({ role: roleStr });
+    };
+  });
+
+  $("promptForm").onsubmit = (e) => {
+    e.preventDefault();
+    sendParam({ prompt: $("promptInput").value, preset_id: null });
+  };
+  $("presetSearch").oninput = renderPresets;
+
+  $("listen_first").onchange = (e) => sendParam({ listen_first: e.target.checked });
+
+  const numericSliders = [
+    ["input_gain_db", Number, (v) => (v >= 0 ? `+${v.toFixed(1)} dB` : `${v.toFixed(1)} dB`)],
+    ["output_volume", Number, (v) => `${Math.round(v * 100)}%`],
+    ["input_monitor", Number, (v) => `${Math.round(v * 100)}%`],
+    ["io_offset_frames", Number, (v) => `${v.toFixed(2)} f`],
+    ["listen_threshold_dbfs", Number, (v) => `${v} dB`],
+    ["listen_in_sec", Number, (v) => `${v.toFixed(1)} s`],
+    ["live_input_style", Number, (v) => `${Math.round(v * 100)}%`],
+    ["style_resolution", (v) => parseInt(v, 10), (v) => `${v}`],
+    ["dad_alpha", Number, (v) => v.toFixed(3)],
+    ["cfg_audio", Number, (v) => v.toFixed(1)],
+    ["cfg_musiccoca", Number, (v) => v.toFixed(1)],
+    ["cfg_role", Number, (v) => v.toFixed(1)],
+    ["temperature", Number, (v) => v.toFixed(2)],
+    ["top_k", (v) => parseInt(v, 10), (v) => `${v}`],
+  ];
+  numericSliders.forEach(([id, parse, fmt]) => {
+    $(id).addEventListener("input", (e) => {
+      const v = parse(e.target.value);
+      $("val_" + id).textContent = fmt(v);
+      if (id === "listen_threshold_dbfs") {
+        $("inThreshMarker").style.left = dbToPct(v) + "%";
+      }
+      sendParam({ [id]: v });
+    });
+  });
+
+  $("resetDefaultsBtn").onclick = () => {
+    sendParam({
+      dad_alpha: 1.0,
+      cfg_musiccoca: 1.4,
+      cfg_audio: 0.6,
+      cfg_role: 3.6,
+      style_resolution: 4,
+      live_input_style: 0.1,
+      temperature: 1.0,
+      top_k: 30,
+      io_offset_frames: 1.5,
+      role: "bass+drums+other",
+    });
+  };
+
+  $("folkSetupBtn").onclick = () => {
+    send({ type: "select_preset", preset_id: "bass_27_son_cubano_upright_tumbao", apply_role: false });
+    sendParam({
+      role: "bass",
+      dad_alpha: 0.98,
+      cfg_audio: 1.2,
+      cfg_musiccoca: 1.0,
+      cfg_role: 3.6,
+      style_resolution: 3,
+      live_input_style: 0.35,
+      temperature: 0.95,
+      top_k: 30,
+      listen_first: true,
+      listen_in_sec: 4.0,
+    });
+  };
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
+      e.preventDefault();
+      if (state?.running) sendParam({ drop_out: !state.params.drop_out });
+    }
+  });
+
+  // Embedded Studio Camera (WebRTC getUserMedia, video-only so it never touches PipeWire audio!)
+  let camStream = null;
+  async function populateCameras() {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+    const sel = $("camSelect");
+    const prev = sel.value;
+    sel.innerHTML = "";
+    devs.forEach((d, idx) => {
+      const opt = document.createElement("option");
+      opt.value = d.deviceId;
+      opt.textContent = d.label || `Camera ${idx + 1}`;
+      sel.appendChild(opt);
+    });
+    if (prev && devs.some((d) => d.deviceId === prev)) sel.value = prev;
+  }
+
+  async function startCamera(deviceId) {
+    stopCamera();
+    try {
+      const videoConstraints = deviceId ? { deviceId: { exact: deviceId } } : true;
+      camStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+      const v = $("camVideo");
+      v.srcObject = camStream;
+      v.style.display = "block";
+      $("camPlaceholder").style.display = "none";
+      $("camBadge").style.display = "inline-flex";
+      $("camToggleBtn").textContent = "Camera Off";
+      $("camToggleBtn").classList.add("active");
+      await populateCameras();
+      const activeId = camStream.getVideoTracks()[0]?.getSettings()?.deviceId;
+      if (activeId) $("camSelect").value = activeId;
+    } catch (err) {
+      $("camPlaceholder").textContent = `Camera error: ${err.message || err}`;
+      $("camPlaceholder").style.display = "block";
+    }
+  }
+
+  function stopCamera() {
+    if (camStream) {
+      camStream.getTracks().forEach((t) => t.stop());
+      camStream = null;
+    }
+    const v = $("camVideo");
+    v.srcObject = null;
+    v.style.display = "none";
+    $("camPlaceholder").style.display = "block";
+    $("camBadge").style.display = "none";
+    $("camToggleBtn").textContent = "Camera On";
+    $("camToggleBtn").classList.remove("active");
+  }
+
+  $("camToggleBtn").onclick = () => (camStream ? stopCamera() : startCamera($("camSelect").value || undefined));
+  $("camFlipBtn").onclick = () => $("camVideo").classList.toggle("mirrored");
+  $("camSelect").onchange = () => { if (camStream) startCamera($("camSelect").value); };
+  populateCameras();
+
+  function connect() {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "state") applyState(msg);
+      else if (msg.type === "metrics") applyMetrics(msg.data);
+      else if (msg.type === "error") showBanner(msg.message, true);
+    };
+    ws.onclose = () => {
+      $("statusDot").className = "dot error";
+      $("statusText").textContent = "Disconnected — retrying...";
+      setTimeout(connect, 1500);
+    };
+  }
+  connect();
+})();
+</script>
+</body>
+</html>

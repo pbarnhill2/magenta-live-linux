@@ -1,0 +1,30 @@
+# Virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Model checkpoints & downloaded weights (fetch via `mrt models init` & `mrt checkpoints download`)
+models/
+home/
+magenta-realtime/
+*.safetensors
+*.tflite
+*.ckpt
+
+# Local audio recordings & captures
+outputs/
+test_audio/
+*.wav
+*.mp3
+*.mp4
+*.mkv
+
+# Local environment & editor files
+.env
+.env.*
+.DS_Store
+.pytest_cache/

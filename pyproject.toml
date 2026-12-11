@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "magenta-live-linux"
+version = "0.1.0"
+description = "Live Audio-to-Audio Magenta RealTime 3 accompaniment on Linux (JAX CUDA + PipeWire/JACK)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "aiohttp>=3.10",
+    "librosa>=0.10",
+    "numpy>=2.0",
+    "safetensors>=0.4",
+    "scipy>=1.13",
+    "sounddevice>=0.5",
+]
+
+[tool.setuptools.packages.find]
+include = ["magenta_live*"]
+
+[tool.setuptools.package-data]
+magenta_live = ["web/*.html", "data/*.json"]
