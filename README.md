@@ -2,6 +2,9 @@
 
 Real-time **Audio-to-Audio (A2A)** musical accompaniment with Google's [Magenta RealTime 3 (`mrt3_base`)](https://github.com/magenta/magenta-realtime) on **Linux** (tested on Omarchy / Arch Linux with NVIDIA CUDA + PipeWire).
 
+![Magenta RT 3 Live Studio Dashboard on Linux](docs/studio-dashboard.jpg)
+*3-column Studio Web UI with embedded live webcam (`getUserMedia`), real-time PipeWire audio meters, 44 built-in presets, Listen-First count-in, and live guidance/temperature controls (captured live on Omarchy Linux + RTX 4090).*
+
 Upstream `magenta-realtime` ships its live jamming loop and streaming SpectroStream encoder only for Apple Silicon (MLX) and marks Linux as offline-only. This repo brings the live jamming path to Linux GPUs with:
 
 - **Streaming JAX/CUDA SpectroStream encoder** (`magenta_live/encoder.py`) — causal streaming convolutions + RVQ encoding (48 kHz stereo → 8 tokens per 40 ms frame) running natively on CUDA.
